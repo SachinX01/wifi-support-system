@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register - WiFi Support System</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="topbar"><span class="brand">WiFi Customer Support Management System</span></div>
+
+<div class="card narrow">
+    <h1>Customer Registration</h1>
+    <form id="regForm">
+        <label for="name">Full name</label>
+        <input id="name" required>
+
+        <label for="email">Email</label>
+        <input id="email" type="email" required>
+
+        <label for="phone">Phone (optional)</label>
+        <input id="phone">
+
+        <label for="password">Password (min 4 characters)</label>
+        <input id="password" type="password" required minlength="4">
+
+        <div id="msg" class="msg"></div>
+        <button type="submit">Register</button>
+    </form>
+    <p>Already registered? <a href="/index.html">Login</a></p>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+    document.getElementById("regForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        try {
+            const res = await api("/api/auth/register", "POST", {
+                name: document.getElementById("name").value,
+                email: document.getElementById("email").value,
+                phone: document.getElementById("phone").value,
+                password: document.getElementById("password").value
+            });
+            showMsg("msg", res.message, true);
+            document.getElementById("regForm").reset();
+            setTimeout(() => window.location.href = "/index.html", 1500);
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    });
+</script>
+</body>
+</html>

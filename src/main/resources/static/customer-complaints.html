@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Complaints</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="topbar">
+    <span class="brand">WiFi Support - Customer</span>
+    <nav>
+        <a href="/customer-dashboard.html">Dashboard</a>
+        <a href="/new-complaint.html">New Complaint</a>
+        <a href="/customer-complaints.html">My Complaints</a>
+        <a href="#" onclick="logout()">Logout</a>
+        <span class="user" id="userName"></span>
+    </nav>
+</div>
+<div class="container">
+    <h1>My Complaints</h1>
+    <div id="msg" class="msg"></div>
+    <div class="card" id="list"></div>
+</div>
+<script src="/js/app.js"></script>
+<script>
+    const CANCELLABLE = ["OPEN", "ASSIGNED", "IN_PROGRESS", "TECHNICIAN_ASSIGNED"];
+
+    async function load() {
+        const tickets = await api("/api/customer/tickets");
+        document.getElementById("list").innerHTML = ticketTable(tickets, {
+            customer: false,
+            actions: t => CANCELLABLE.includes(t.status)
+                ? `<button class="small danger" onclick="cancelTicket(${t.ticketId})">Cancel</button>` : ""
+        });
+    }
+
+    async function cancelTicket(id) {
+        if (!confirm("Cancel complaint #" + id + "?")) return;
+        try {
+            const res = await api("/api/customer/tickets/" + id + "/cancel", "PUT");
+            showMsg("msg", res.message, true);
+            load();
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    }
+
+    (async () => {
+        if (!await requireRole("CUSTOMER")) return;
+        load();
+    })();
+</script>
+</body>
+</html>

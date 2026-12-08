@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="topbar">
+    <span class="brand">WiFi Support - Administrator</span>
+    <nav><a href="#" onclick="logout()">Logout</a><span class="user" id="userName"></span></nav>
+</div>
+<div class="container">
+    <h1>Admin Dashboard</h1>
+    <div id="msg" class="msg"></div>
+
+    <div class="tabs">
+        <button class="active" data-tab="tabDash">Dashboard &amp; Reports</button>
+        <button data-tab="tabTickets">Complaints</button>
+        <button data-tab="tabCustomers">Customers</button>
+        <button data-tab="tabAgents">Support Agents</button>
+        <button data-tab="tabTechs">Technicians</button>
+        <button data-tab="tabCats">Categories</button>
+        <button data-tab="tabNotes">Notifications</button>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="tabDash" class="tab active">
+        <div class="stats" id="stats"></div>
+        <div class="grid-2" id="reports"></div>
+    </div>
+
+    <!-- Complaints -->
+    <div id="tabTickets" class="tab card">
+        <div class="inline">
+            <label for="statusFilter" style="margin:0">Filter by status</label>
+            <select id="statusFilter" onchange="loadTickets()">
+                <option value="">All</option>
+                <option>OPEN</option><option>ASSIGNED</option><option>IN_PROGRESS</option>
+                <option>TECHNICIAN_ASSIGNED</option><option>RESOLVED</option><option>CLOSED</option><option>CANCELLED</option>
+            </select>
+        </div>
+        <p class="hint">Open a complaint to assign an agent or technician, change status, add remarks or resolve it.</p>
+        <div id="tickets"></div>
+    </div>
+
+    <!-- Customers / Agents / Technicians share the same layout -->
+    <div id="tabCustomers" class="tab card">
+        <div id="customerForm"></div>
+        <h2>All customers</h2><div id="customerList"></div>
+    </div>
+    <div id="tabAgents" class="tab card">
+        <div id="agentForm"></div>
+        <h2>All support agents</h2><div id="agentList"></div>
+    </div>
+    <div id="tabTechs" class="tab card">
+        <div id="techForm"></div>
+        <h2>All technicians</h2><div id="techList"></div>
+    </div>
+
+    <!-- Categories -->
+    <div id="tabCats" class="tab card">
+        <h2 style="margin-top:0" id="catFormTitle">Add category</h2>
+        <form id="catForm">
+            <input type="hidden" id="catId">
+            <label for="catName">Category name</label><input id="catName" required>
+            <label for="catDesc">Description</label><input id="catDesc">
+            <label><input type="checkbox" id="catActive" checked>Active (shown to customers)</label>
+            <button type="submit">Save</button>
+            <button type="button" class="secondary" onclick="resetCatForm()">Clear</button>
+        </form>
+        <h2>All categories</h2><div id="catList"></div>
+    </div>
+
+    <div id="tabNotes" class="tab card"><ul class="notes" id="notes"></ul></div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+    // ===================== Dashboard & reports =====================
+    async function loadDashboard() {
+        const s = await api("/api/admin/dashboard");
+        const cards = [
+            ["Total tickets", s.totalTickets], ["Open tickets", s.openTickets],
+            ["In-progress tickets", s.inProgressTickets], ["Resolved tickets", s.resolvedTickets],
+            ["Total customers", s.totalCustomers], ["Total technicians", s.totalTechnicians]
+        ];
+        document.getElementById("stats").innerHTML = cards
+            .map(([l, n]) => `<div class="stat"><div class="num">${n}</div><div class="lbl">${l}</div></div>`).join("");
+
+        const r = await api("/api/admin/reports");
+        const titles = { byStatus: "Tickets by status", byCategory: "Tickets by category", byPriority: "Tickets by priority",
+                         byAgent: "Tickets per support agent", byTechnician: "Jobs per technician" };
+        document.getElementById("reports").innerHTML = Object.entries(r).map(([key, rows]) => {
+            const hasResolved = rows.length && rows[0].resolved !== undefined;
+            return `<div class="card"><h2 style="margin-top:0">${titles[key]}</h2>
+                ${rows.length === 0 ? `<p class="empty">No data yet.</p>` :
+                `<table><tr><th>Name</th><th>Total</th>${hasResolved ? "<th>Resolved/Closed</th>" : ""}</tr>
+                ${rows.map(x => `<tr><td>${esc(x.label)}</td><td>${x.total}</td>${hasResolved ? `<td>${x.resolved}</td>` : ""}</tr>`).join("")}
+                </table>`}</div>`;
+        }).join("");
+    }
+
+    // ===================== Complaints =====================
+    async function loadTickets() {
+        const status = document.getElementById("statusFilter").value;
+        const tickets = await api("/api/admin/tickets" + (status ? "?status=" + status : ""));
+        document.getElementById("tickets").innerHTML = ticketTable(tickets);
+    }
+
+    // ===================== Customers / agents / technicians =====================
+    // One configuration object per user type, so the same code handles all three.
+    const USERS = {
+        customer: { url: "/api/admin/customers", idKey: "customerId", form: "customerForm", list: "customerList",
+                    label: "customer", canAdd: false },
+        agent: { url: "/api/admin/agents", idKey: "agentId", form: "agentForm", list: "agentList",
+                 label: "support agent", canAdd: true },
+        tech: { url: "/api/admin/technicians", idKey: "technicianId", form: "techForm", list: "techList",
+                label: "technician", canAdd: true }
+    };
+    const cache = {};
+
+    function renderUserForm(type) {
+        const c = USERS[type];
+        document.getElementById(c.form).innerHTML = `
+            <h2 style="margin-top:0" id="${type}Title">${c.canAdd ? "Add " + c.label : "Edit " + c.label + " (click Edit in the list)"}</h2>
+            <form onsubmit="saveUser(event, '${type}')">
+                <input type="hidden" id="${type}Id">
+                <div class="grid-2">
+                    <div><label>Name</label><input id="${type}Name" required></div>
+                    <div><label>Email</label><input id="${type}Email" type="email" required></div>
+                    <div><label>Phone</label><input id="${type}Phone"></div>
+                    <div><label>Password <span class="hint">(leave empty to keep the current password when editing)</span></label>
+                         <input id="${type}Password" type="password"></div>
+                </div>
+                <button type="submit">Save</button>
+                <button type="button" class="secondary" onclick="resetUserForm('${type}')">Clear</button>
+            </form>`;
+    }
+
+    async function loadUsers(type) {
+        const c = USERS[type];
+        const list = await api(c.url);
+        cache[type] = list;
+        document.getElementById(c.list).innerHTML = list.length === 0 ? `<p class="empty">None yet.</p>` :
+            `<div class="table-wrap"><table><tr><th>ID</th><th>Name</th><th>Email</th><th>Phone</th><th>Created</th><th>Actions</th></tr>
+            ${list.map(u => `<tr><td>${u[c.idKey]}</td><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
+                <td>${esc(u.phone) || "-"}</td><td>${fmtDate(u.createdAt)}</td>
+                <td><button class="small" onclick="editUser('${type}', ${u[c.idKey]})">Edit</button>
+                    <button class="small danger" onclick="deleteUser('${type}', ${u[c.idKey]})">Remove</button></td></tr>`).join("")}
+            </table></div>`;
+    }
+
+    function editUser(type, id) {
+        const u = cache[type].find(x => x[USERS[type].idKey] === id);
+        document.getElementById(type + "Id").value = id;
+        document.getElementById(type + "Name").value = u.name;
+        document.getElementById(type + "Email").value = u.email;
+        document.getElementById(type + "Phone").value = u.phone || "";
+        document.getElementById(type + "Password").value = "";
+        document.getElementById(type + "Title").textContent = "Edit " + USERS[type].label + " #" + id;
+    }
+
+    function resetUserForm(type) {
+        renderUserForm(type);
+    }
+
+    async function saveUser(e, type) {
+        e.preventDefault();
+        const c = USERS[type];
+        const id = document.getElementById(type + "Id").value;
+        const body = {
+            name: document.getElementById(type + "Name").value,
+            email: document.getElementById(type + "Email").value,
+            phone: document.getElementById(type + "Phone").value,
+            password: document.getElementById(type + "Password").value
+        };
+        if (!id && !c.canAdd) {
+            showMsg("msg", "Select a " + c.label + " to edit first.");
+            return;
+        }
+        try {
+            const res = id ? await api(c.url + "/" + id, "PUT", body) : await api(c.url, "POST", body);
+            showMsg("msg", res.message, true);
+            resetUserForm(type);
+            loadUsers(type);
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    }
+
+    async function deleteUser(type, id) {
+        if (!confirm("Remove " + USERS[type].label + " #" + id + "?")) return;
+        try {
+            const res = await api(USERS[type].url + "/" + id, "DELETE");
+            showMsg("msg", res.message, true);
+            loadUsers(type);
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    }
+
+    // ===================== Categories =====================
+    let categories = [];
+
+    async function loadCategories() {
+        categories = await api("/api/admin/categories");
+        document.getElementById("catList").innerHTML = `<div class="table-wrap"><table>
+            <tr><th>ID</th><th>Name</th><th>Description</th><th>Active</th><th>Actions</th></tr>
+            ${categories.map(c => `<tr><td>${c.categoryId}</td><td>${esc(c.categoryName)}</td><td>${esc(c.description)}</td>
+                <td>${c.active ? "Yes" : "No"}</td>
+                <td><button class="small" onclick="editCat(${c.categoryId})">Edit</button>
+                    <button class="small danger" onclick="deleteCat(${c.categoryId})">Delete</button></td></tr>`).join("")}
+            </table></div>`;
+    }
+
+    function editCat(id) {
+        const c = categories.find(x => x.categoryId === id);
+        document.getElementById("catId").value = id;
+        document.getElementById("catName").value = c.categoryName;
+        document.getElementById("catDesc").value = c.description || "";
+        document.getElementById("catActive").checked = c.active;
+        document.getElementById("catFormTitle").textContent = "Edit category #" + id;
+    }
+
+    function resetCatForm() {
+        document.getElementById("catForm").reset();
+        document.getElementById("catId").value = "";
+        document.getElementById("catFormTitle").textContent = "Add category";
+    }
+
+    document.getElementById("catForm").addEventListener("submit", async e => {
+        e.preventDefault();
+        const id = document.getElementById("catId").value;
+        const body = {
+            categoryName: document.getElementById("catName").value,
+            description: document.getElementById("catDesc").value,
+            active: document.getElementById("catActive").checked
+        };
+        try {
+            const res = id ? await api("/api/admin/categories/" + id, "PUT", body)
+                           : await api("/api/admin/categories", "POST", body);
+            showMsg("msg", res.message, true);
+            resetCatForm();
+            loadCategories();
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    });
+
+    async function deleteCat(id) {
+        if (!confirm("Delete category #" + id + "? (Tip: categories already used by complaints cannot be deleted; mark them inactive instead.)")) return;
+        try {
+            const res = await api("/api/admin/categories/" + id, "DELETE");
+            showMsg("msg", res.message, true);
+            loadCategories();
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    }
+
+    // ===================== start-up =====================
+    (async () => {
+        if (!await requireRole("ADMIN")) return;
+        ["customer", "agent", "tech"].forEach(renderUserForm);
+        setupTabs(tab => {
+            if (tab === "tabDash") loadDashboard();
+            if (tab === "tabTickets") loadTickets();
+            if (tab === "tabCustomers") loadUsers("customer");
+            if (tab === "tabAgents") loadUsers("agent");
+            if (tab === "tabTechs") loadUsers("tech");
+            if (tab === "tabCats") loadCategories();
+            if (tab === "tabNotes") loadNotifications("notes");
+        });
+        loadDashboard();
+    })();
+</script>
+</body>
+</html>

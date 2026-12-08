@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Support Agent Dashboard</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="topbar">
+    <span class="brand">WiFi Support - Support Agent</span>
+    <nav><a href="#" onclick="logout()">Logout</a><span class="user" id="userName"></span></nav>
+</div>
+<div class="container">
+    <h1>Support Agent Dashboard</h1>
+    <div class="stats" id="stats"></div>
+    <div id="msg" class="msg"></div>
+
+    <div class="tabs">
+        <button class="active" data-tab="tabUnassigned">Available complaints</button>
+        <button data-tab="tabMine">My complaints</button>
+        <button data-tab="tabNotes">Notifications</button>
+    </div>
+
+    <div id="tabUnassigned" class="tab active card">
+        <p class="hint">Unassigned OPEN complaints. Click "Pick" to take a complaint.</p>
+        <div id="unassigned"></div>
+    </div>
+    <div id="tabMine" class="tab card">
+        <p class="hint">Open a complaint to update its status, add internal remarks, assign a technician or resolve it.</p>
+        <div id="mine"></div>
+    </div>
+    <div id="tabNotes" class="tab card"><ul class="notes" id="notes"></ul></div>
+</div>
+<script src="/js/app.js"></script>
+<script>
+    async function load() {
+        const [unassigned, mine] = await Promise.all([
+            api("/api/agent/tickets/unassigned"), api("/api/agent/tickets")]);
+
+        document.getElementById("unassigned").innerHTML = ticketTable(unassigned, {
+            actions: t => `<button class="small success" onclick="pick(${t.ticketId})">Pick</button>`
+        });
+        document.getElementById("mine").innerHTML = ticketTable(mine);
+
+        const active = mine.filter(t => ["ASSIGNED", "IN_PROGRESS", "TECHNICIAN_ASSIGNED"].includes(t.status)).length;
+        document.getElementById("stats").innerHTML = [
+            ["Available to pick", unassigned.length],
+            ["My complaints", mine.length],
+            ["My active", active],
+            ["Resolved", mine.filter(t => t.status === "RESOLVED").length]
+        ].map(([l, n]) => `<div class="stat"><div class="num">${n}</div><div class="lbl">${l}</div></div>`).join("");
+    }
+
+    async function pick(id) {
+        try {
+            const res = await api(`/api/agent/tickets/${id}/pick`, "PUT");
+            showMsg("msg", res.message, true);
+            load();
+        } catch (err) {
+            showMsg("msg", err.message);
+            load();
+        }
+    }
+
+    (async () => {
+        if (!await requireRole("AGENT")) return;
+        setupTabs(tab => { if (tab === "tabNotes") loadNotifications("notes"); });
+        load();
+    })();
+</script>
+</body>
+</html>

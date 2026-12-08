@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>New Complaint</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="topbar">
+    <span class="brand">WiFi Support - Customer</span>
+    <nav>
+        <a href="/customer-dashboard.html">Dashboard</a>
+        <a href="/new-complaint.html">New Complaint</a>
+        <a href="/customer-complaints.html">My Complaints</a>
+        <a href="#" onclick="logout()">Logout</a>
+        <span class="user" id="userName"></span>
+    </nav>
+</div>
+<div class="container">
+    <div class="card" style="max-width:640px">
+        <h1>Register a Complaint</h1>
+        <form id="form">
+            <label for="category">Complaint category</label>
+            <select id="category" required></select>
+
+            <label for="priority">Priority</label>
+            <select id="priority">
+                <option value="LOW">Low</option>
+                <option value="MEDIUM" selected>Medium</option>
+                <option value="HIGH">High</option>
+            </select>
+
+            <label for="description">Describe the problem</label>
+            <textarea id="description" required placeholder="e.g. Internet has been very slow since yesterday evening"></textarea>
+            <p class="hint">Note: a complaint cannot be edited after submission. You can have only one active complaint per category.</p>
+
+            <div id="msg" class="msg"></div>
+            <button type="submit">Submit complaint</button>
+        </form>
+    </div>
+</div>
+<script src="/js/app.js"></script>
+<script>
+    (async () => {
+        if (!await requireRole("CUSTOMER")) return;
+        const cats = await api("/api/categories");
+        document.getElementById("category").innerHTML =
+            cats.map(c => `<option value="${c.categoryId}">${esc(c.categoryName)}</option>`).join("");
+    })();
+
+    document.getElementById("form").addEventListener("submit", async e => {
+        e.preventDefault();
+        try {
+            const res = await api("/api/customer/tickets", "POST", {
+                categoryId: parseInt(document.getElementById("category").value),
+                priority: document.getElementById("priority").value,
+                description: document.getElementById("description").value
+            });
+            showMsg("msg", res.message, true);
+            document.getElementById("description").value = "";
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+    });
+</script>
+</body>
+</html>

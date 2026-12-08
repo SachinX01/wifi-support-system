@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Complaint Details</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="topbar">
+    <span class="brand">WiFi Support - Complaint Details</span>
+    <nav>
+        <a href="#" id="backLink">Back to dashboard</a>
+        <a href="#" onclick="logout()">Logout</a>
+        <span class="user" id="userName"></span>
+    </nav>
+</div>
+<div class="container">
+    <h1 id="title">Complaint</h1>
+    <div id="msg" class="msg"></div>
+
+    <div class="grid-2">
+        <div class="card">
+            <h2 style="margin-top:0">Details</h2>
+            <div class="details" id="details"></div>
+        </div>
+        <div class="card" id="actionsCard" style="display:none">
+            <h2 style="margin-top:0">Actions</h2>
+            <div id="actions"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2 style="margin-top:0">History</h2>
+        <ul class="timeline" id="history"></ul>
+    </div>
+</div>
+<script src="/js/app.js"></script>
+<script>
+    const ticketId = new URLSearchParams(location.search).get("id");
+    let user = null;
+    let ticket = null;
+
+    const ACTIVE = ["OPEN", "ASSIGNED", "IN_PROGRESS", "TECHNICIAN_ASSIGNED"];
+    // API prefix for actions depends on the role
+    const PREFIX = { AGENT: "/api/agent/tickets/", ADMIN: "/api/admin/tickets/", TECHNICIAN: "/api/technician/jobs/" };
+
+    async function load() {
+        try {
+            ticket = await api("/api/tickets/" + ticketId);
+        } catch (err) {
+            showMsg("msg", err.message);
+            return;
+        }
+        document.getElementById("title").textContent = "Complaint #" + ticket.ticketId;
+        const rows = [
+            ["Status", statusBadge(ticket.status)],
+            ["Priority", priorityBadge(ticket.priority)],
+            ["Category", esc(ticket.categoryName)],
+            ["Description", esc(ticket.description)],
+            ["Customer", esc(ticket.customerName)],
+            ["Customer email", esc(ticket.customerEmail)],
+            ["Customer phone", esc(ticket.customerPhone) || "-"],
+            ["Support agent", esc(ticket.agentName) || "Not assigned yet"],
+            ["Technician", esc(ticket.technicianName) || "Not assigned"],
+            ["Created", fmtDate(ticket.createdAt)],
+            ["Last updated", fmtDate(ticket.updatedAt)],
+            ["Resolution remarks", esc(ticket.resolutionRemarks) || "-"]
+        ];
+        document.getElementById("details").innerHTML =
+            rows.map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("");
+
+        const history = await api("/api/tickets/" + ticketId + "/history");
+        document.getElementById("history").innerHTML = history.map(h => `
+            <li class="${h.customerVisible ? "" : "internal"}">
+                <strong>${esc(h.action.replace(/_/g, " "))}</strong>
+                ${h.newStatus && h.newStatus !== h.oldStatus ? " &rarr; " + statusBadge(h.newStatus) : ""}
+                ${h.customerVisible ? "" : ' <span class="badge s-CLOSED">internal</span>'}
+                <div>${esc(h.remarks)}</div>
+                <div class="meta">${esc(h.updatedByRole)} #${h.updatedById} &middot; ${fmtDate(h.createdAt)}</div>
+            </li>`).join("") || `<li class="empty">No history.</li>`;
+
+        await renderActions();
+    }
+
+    /** Shows only the actions that make sense for this role and status. */
+    async function renderActions() {
+        const s = ticket.status;
+        const role = user.role;
+        let html = "";
+
+        if (role === "CUSTOMER") {
+            if (ACTIVE.includes(s)) {
+                html += `<p class="hint">You can cancel this complaint until it is resolved.</p>
+                         <button class="danger" onclick="act('PUT','/api/customer/tickets/${ticketId}/cancel')">Cancel complaint</button>`;
+            }
+        }
+
+        if (role === "AGENT" && ticket.agentId === null && s === "OPEN") {
+            html += `<button class="success" onclick="act('PUT','/api/agent/tickets/${ticketId}/pick')">Pick this complaint</button>`;
+        }
+
+        const canWork = role === "ADMIN" || (role === "AGENT" && ticket.agentId === user.id);
+
+        if (role === "ADMIN" && ACTIVE.includes(s)) {
+            const agents = await api("/api/admin/agents");
+            html += `<label>Assign support agent</label><div class="inline">
+                <select id="agentSel">${agents.map(a => `<option value="${a.agentId}">${esc(a.name)}</option>`).join("")}</select>
+                <button class="small" onclick="assignAgent()">Assign</button></div>`;
+        }
+
+        if (canWork && ["ASSIGNED", "IN_PROGRESS", "TECHNICIAN_ASSIGNED"].includes(s)) {
+            const techs = await api(role === "ADMIN" ? "/api/admin/technicians" : "/api/agent/technicians");
+            html += `<label>Assign technician (one per complaint)</label><div class="inline">
+                <select id="techSel">${techs.map(t => `<option value="${t.technicianId}">${esc(t.name)}</option>`).join("")}</select>
+                <button class="small" onclick="assignTech()">Assign</button></div>`;
+        }
+
+        if (canWork) {
+            const statuses = [];
+            if (s === "ASSIGNED") statuses.push("IN_PROGRESS");
+            if (s === "RESOLVED") statuses.push("CLOSED");
+            if (role === "ADMIN" && ACTIVE.includes(s)) statuses.push("CANCELLED");
+            if (statuses.length) {
+                html += `<label>Update status</label><div class="inline">
+                    <select id="statusSel">${statuses.map(x => `<option>${x}</option>`).join("")}</select>
+                    <button class="small" onclick="changeStatus()">Update</button></div>`;
+            }
+        }
+
+        const isTech = role === "TECHNICIAN" && ticket.technicianId === user.id;
+        if ((canWork || isTech) && !["CLOSED", "CANCELLED"].includes(s)) {
+            html += `<label>${isTech ? "Technical work update" : "Internal troubleshooting remark"} (not visible to customer)</label>
+                <textarea id="remark"></textarea>
+                <button class="small secondary" onclick="addRemark()">Save remark</button>`;
+        }
+
+        const canResolve = (canWork && ["ASSIGNED", "IN_PROGRESS", "TECHNICIAN_ASSIGNED"].includes(s))
+            || (isTech && s === "TECHNICIAN_ASSIGNED");
+        if (canResolve) {
+            html += `<label>Resolution remarks</label>
+                <textarea id="resolution"></textarea>
+                <label><input type="checkbox" id="visible" checked>Customer can see these remarks</label>
+                <button class="success" onclick="resolve()">Mark as resolved</button>`;
+        }
+
+        document.getElementById("actions").innerHTML = html;
+        document.getElementById("actionsCard").style.display = html ? "block" : "none";
+    }
+
+    async function act(method, url, body = null) {
+        try {
+            const res = await api(url, method, body);
+            showMsg("msg", res.message, true);
+        } catch (err) {
+            showMsg("msg", err.message);
+        }
+        load();
+    }
+
+    function assignAgent() {
+        act("PUT", PREFIX.ADMIN + ticketId + "/agent", { agentId: parseInt(document.getElementById("agentSel").value) });
+    }
+    function assignTech() {
+        act("PUT", PREFIX[user.role] + ticketId + "/technician",
+            { technicianId: parseInt(document.getElementById("techSel").value) });
+    }
+    function changeStatus() {
+        act("PUT", PREFIX[user.role] + ticketId + "/status", { status: document.getElementById("statusSel").value });
+    }
+    function addRemark() {
+        act("POST", PREFIX[user.role] + ticketId + "/remarks", { remarks: document.getElementById("remark").value });
+    }
+    function resolve() {
+        act("PUT", PREFIX[user.role] + ticketId + "/resolve", {
+            remarks: document.getElementById("resolution").value,
+            customerVisible: document.getElementById("visible").checked
+        });
+    }
+
+    (async () => {
+        user = await requireRole(null);
+        if (!user) return;
+        document.getElementById("backLink").href =
+            user.role === "CUSTOMER" ? "/customer-complaints.html" : homeFor(user.role);
+        load();
+    })();
+</script>
+</body>
+</html>
