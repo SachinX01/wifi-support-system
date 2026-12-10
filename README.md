@@ -6,6 +6,10 @@ Customers register WiFi complaints, support agents investigate and resolve them 
 
 More documents are in [project-docs/](project-docs/) (plan, decisions, change log, error log, testing log, task list).
 
+## Project Video
+
+[![Watch the project presentation](https://img.youtube.com/vi/Fm0GqEY9QZc/hqdefault.jpg)](https://www.youtube.com/watch?v=Fm0GqEY9QZc)
+
 ---
 
 ## 1. Requirements
